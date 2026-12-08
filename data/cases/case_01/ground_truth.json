@@ -1,0 +1,30 @@
+{
+  "case_id": "case_01",
+  "photos": {
+    "photo_01": {
+      "filename": "BG_00_TestImage.png",
+      "expected_overall": "pass",
+      "parts": {}
+    },
+    "photo_02": {
+      "filename": "BG_00_TestImage2.png",
+      "expected_overall": "fail",
+      "parts": {
+        "24": "missing",
+        "10": "missing"
+      }
+    },
+    "photo_03": {
+      "filename": "BG_00_TestImage3.png",
+      "expected_overall": "pass",
+      "parts": {}
+    },
+    "photo_04": {
+      "filename": "FG_00.png",
+      "expected_overall": "fail",
+      "parts": {
+        "25": "missing"
+      }
+    }
+  }
+}

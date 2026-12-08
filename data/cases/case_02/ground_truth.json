@@ -1,0 +1,13 @@
+{
+  "case_id": "case_02",
+  "photos": {
+    "photo_01": {
+      "filename": "FG_00.png",
+      "expected_overall": "fail",
+      "parts": {
+        "30": "missing",
+        "31": "missing"
+      }
+    }
+  }
+}

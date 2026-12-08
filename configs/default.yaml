@@ -1,0 +1,64 @@
+device: auto
+precision: fp16
+
+models:
+  sam2: sam2.1_hiera_small
+  dinov2: facebook/dinov2-base
+  owlv2: google/owlv2-base-patch16-ensemble
+  matcher: superpoint_lightglue
+
+inventory:
+  min_visible_px_ratio: 0.0001
+  support_ring_px: 10
+  large_area_ratio: 0.10
+  cad_cluster_distance: 0.35
+
+localiser:
+  prompts:
+    - metal box
+    - mechanical assembly
+    - machine part
+    - enclosure
+  min_silhouette_score: 0.30
+
+align:
+  use_refinement: true
+  min_inliers: 20
+  min_corner_iou: 0.85
+  min_alignment_conf: 0.50
+
+candidates:
+  search_window_scale: 2.0
+  min_area_ratio: 0.3
+  max_area_ratio: 3.0
+
+fusion:
+  weights:
+    sibling: 0.40
+    shape: 0.25
+    detect: 0.20
+    cad: 0.15
+  present_threshold: 0.60
+  missing_threshold: 0.40
+  max_signal_gap: 0.50
+  min_alignment_conf: 0.50
+
+detect:
+  prompts:
+    - fastener
+    - round part
+    - rectangular part
+    - cover plate
+
+unexpected:
+  min_part_likeness: 0.60
+
+amg:
+  use_amg: false
+  points_per_side: 16
+
+benchmark:
+  samples: 200
+  max_removed: 3
+  inpaint_method: lama
+  seed: 42

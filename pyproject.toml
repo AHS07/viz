@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cadsight"
+version = "0.1.0"
+description = "CAD-to-real part availability verification"
+readme = "README.md"
+requires-python = ">=3.10,<3.12"
+license = { text = "MIT" }
+
+dependencies = [
+    # Deep learning
+    "torch>=2.2.0",
+    "torchvision>=0.17.0",
+    # Models via HuggingFace
+    "transformers>=4.40.0",
+    "sam2",
+    # Feature matching
+    "lightglue",
+    # Image processing
+    "opencv-python>=4.9.0",
+    "Pillow>=10.0.0",
+    "numpy>=1.26.0",
+    # Assignment and clustering
+    "scipy>=1.12.0",
+    "scikit-learn>=1.4.0",
+    # Data models and config
+    "pydantic>=2.6.0",
+    "PyYAML>=6.0.1",
+    # UI
+    "streamlit>=1.33.0",
+    "streamlit-drawable-canvas>=0.9.3",
+    # CLI
+    "typer>=0.12.0",
+    # Logging
+    "rich>=13.7.0",
+    # Inpainting (benchmark)
+    "simple-lama-inpainting>=0.1.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.1.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+cadsight = "cadsight.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "PIE", "RET", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["cadsight"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: requires CUDA and model weights (deselect with -m 'not gpu')",
+]

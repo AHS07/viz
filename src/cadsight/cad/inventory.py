@@ -1,0 +1,220 @@
+"""Build the CAD inventory from a decoded stencil map and render image.
+
+CRITICAL: Do NOT import from cad.naming or any module containing name-based logic.
+Role is derived from area ratio only. part_type_id is None in Phase 1.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from cadsight.config import get_config
+from cadsight.schemas import CadInventory, CadPart, JsonPart
+from cadsight.utils.logging import get_logger
+
+logger = get_logger("cad.inventory")
+
+
+def _make_reference_crop(
+    render: np.ndarray,
+    mask_px: np.ndarray,
+    bbox: tuple[int, int, int, int],
+) -> np.ndarray:
+    """Extract a square reference crop of the part from the render.
+
+    Non-part pixels inside the crop are replaced with neutral grey (127).
+    The crop is padded to a square if the bounding box is not square.
+
+    Args:
+        render: (H, W, 3) uint8 CAD render.
+        mask_px: (H, W) bool array; True where this part exists.
+        bbox: (x, y, w, h) bounding box of the part.
+
+    Returns:
+        (S, S, 3) uint8 numpy array where S = max(w, h).
+    """
+    x, y, w, h = bbox
+    # Clip to image bounds
+    x = max(0, x)
+    y = max(0, y)
+    x2 = min(render.shape[1], x + w)
+    y2 = min(render.shape[0], y + h)
+
+    crop = render[y:y2, x:x2].copy()
+    part_mask_crop = mask_px[y:y2, x:x2]
+
+    # Fill non-part pixels with neutral grey
+    crop[~part_mask_crop] = 127
+
+    # Pad to square
+    h_crop, w_crop = crop.shape[:2]
+    side = max(h_crop, w_crop)
+    if h_crop != side or w_crop != side:
+        padded = np.full((side, side, 3), 127, dtype=np.uint8)
+        pad_y = (side - h_crop) // 2
+        pad_x = (side - w_crop) // 2
+        padded[pad_y : pad_y + h_crop, pad_x : pad_x + w_crop] = crop
+        return padded
+
+    return crop
+
+
+def _find_support_stencil(
+    stencil_map: np.ndarray,
+    mask_px: np.ndarray,
+    own_stencil: int,
+    support_ring_px: int,
+) -> int | None:
+    """Find the stencil value that most frequently surrounds this part.
+
+    Dilates the part mask by support_ring_px and samples the ring region.
+
+    Args:
+        stencil_map: (H, W) int32 stencil map.
+        mask_px: (H, W) bool mask of this part.
+        own_stencil: The stencil value of this part (excluded from ring sampling).
+        support_ring_px: Dilation radius in pixels.
+
+    Returns:
+        The most common neighbouring stencil value, or None if the ring is empty.
+    """
+    kernel_size = 2 * support_ring_px + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
+    dilated = cv2.dilate(mask_px.astype(np.uint8), kernel, iterations=1).astype(bool)
+    ring = dilated & ~mask_px
+
+    ring_values = stencil_map[ring]
+    ring_values = ring_values[ring_values > 0]
+    ring_values = ring_values[ring_values != own_stencil]
+
+    if ring_values.size == 0:
+        return None
+
+    unique, counts = np.unique(ring_values, return_counts=True)
+    return int(unique[np.argmax(counts)])
+
+
+def build_inventory(
+    stencil_map: np.ndarray,
+    parts: list[JsonPart],
+    render: np.ndarray,
+    case_id: str,
+) -> CadInventory:
+    """Build the CAD inventory from a decoded stencil map and render.
+
+    Args:
+        stencil_map: 2D int32 array in render space (output of decode_mask).
+        parts: List of JSON parts.
+        render: CAD render image as (H, W, 3) uint8 numpy array.
+        case_id: Case identifier string.
+
+    Returns:
+        CadInventory with per-part geometry, visibility, and reference crops.
+    """
+    config = get_config()
+    render_h, render_w = stencil_map.shape[:2]
+
+    # --- Assembly silhouette -------------------------------------------------
+    silhouette = stencil_map > 0
+    silhouette_area_px = int(silhouette.sum())
+
+    # --- Per-part processing -------------------------------------------------
+    min_visible_px = max(1, int(render_h * render_w * config.inventory.min_visible_px_ratio))
+
+    cad_parts: list[CadPart] = []
+
+    for part in parts:
+        sv = part.stencil_value
+        mask_px = stencil_map == sv
+        area_px = int(mask_px.sum())
+
+        if area_px < min_visible_px:
+            cad_parts.append(
+                CadPart(
+                    stencil_value=sv,
+                    name=part.name,
+                    display_type=part.name,  # raw name, display only
+                    instance_index=None,
+                    visibility="not_verifiable",
+                    area_px=area_px,
+                    bbox=(0, 0, 0, 0),
+                    centroid=(0.0, 0.0),
+                    contour=[],
+                    support_stencil=None,
+                    role="small",
+                    part_type_id=None,
+                    reference_crop=np.zeros((1, 1, 3), dtype=np.uint8),
+                )
+            )
+            continue
+
+        # Bounding box
+        x, y, w, h = cv2.boundingRect(mask_px.astype(np.uint8))
+
+        # Centroid
+        ys, xs = np.where(mask_px)
+        centroid = (float(xs.mean()), float(ys.mean()))
+
+        # Largest contour
+        contours, _ = cv2.findContours(
+            mask_px.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if contours:
+            largest = max(contours, key=cv2.contourArea)
+            contour_pts = [(int(pt[0][0]), int(pt[0][1])) for pt in largest]
+        else:
+            contour_pts = []
+
+        # Role from area ratio only (no name parsing)
+        role: str
+        if silhouette_area_px > 0:
+            ratio = area_px / silhouette_area_px
+            role = "large" if ratio >= config.inventory.large_area_ratio else "small"
+        else:
+            role = "small"
+
+        # Reference crop
+        reference_crop = _make_reference_crop(render, mask_px, (x, y, w, h))
+
+        # Support stencil
+        support_stencil = _find_support_stencil(
+            stencil_map,
+            mask_px,
+            sv,
+            config.inventory.support_ring_px,
+        )
+
+        cad_parts.append(
+            CadPart(
+                stencil_value=sv,
+                name=part.name,
+                display_type=part.name,  # raw name; naming.normalise is display-only
+                instance_index=None,
+                visibility="visible",
+                area_px=area_px,
+                bbox=(x, y, w, h),
+                centroid=centroid,
+                contour=contour_pts,
+                support_stencil=support_stencil,
+                role=role,
+                part_type_id=None,
+                reference_crop=reference_crop,
+            )
+        )
+
+    logger.info(
+        "case_id=%s: %d parts total, %d visible, %d not_verifiable",
+        case_id,
+        len(cad_parts),
+        sum(1 for p in cad_parts if p.visibility == "visible"),
+        sum(1 for p in cad_parts if p.visibility == "not_verifiable"),
+    )
+
+    return CadInventory(
+        case_id=case_id,
+        render_shape=(render_h, render_w),
+        silhouette_area_px=silhouette_area_px,
+        parts=cad_parts,
+        silhouette=silhouette,
+    )
