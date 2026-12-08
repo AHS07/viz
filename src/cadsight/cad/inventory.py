@@ -6,12 +6,17 @@ Role is derived from area ratio only. part_type_id is None in Phase 1.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import cv2
 import numpy as np
 
-from cadsight.config import get_config
+from cadsight.config import Config, get_config
 from cadsight.schemas import CadInventory, CadPart, JsonPart
 from cadsight.utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from cadsight.models.dinov2_model import Dinov2Model
 
 logger = get_logger("cad.inventory")
 
@@ -218,3 +223,70 @@ def build_inventory(
         parts=cad_parts,
         silhouette=silhouette,
     )
+
+
+def assign_part_type_ids(
+    inventory: CadInventory,
+    embedder: Dinov2Model,
+    config: Config,
+) -> CadInventory:
+    """Cluster visible parts by visual similarity and assign integer part_type_id.
+
+    Uses DINOv2 embeddings of reference crops and agglomerative clustering with
+    cosine distance. Names are never used. Not-visible parts keep part_type_id=None.
+
+    Args:
+        inventory: CadInventory with part_type_id=None for all parts.
+        embedder: Loaded Dinov2Model instance.
+        config: Loaded Config with inventory.cad_cluster_distance threshold.
+
+    Returns:
+        New CadInventory with part_type_id set to an integer cluster label for
+        all visible parts.
+    """
+    from sklearn.cluster import AgglomerativeClustering
+
+    visible_parts = [p for p in inventory.parts if p.visibility == "visible"]
+
+    if len(visible_parts) < 2:
+        updated_parts = []
+        for p in inventory.parts:
+            if p.visibility == "visible":
+                updated_parts.append(p.model_copy(update={"part_type_id": 0}))
+            else:
+                updated_parts.append(p)
+        return inventory.model_copy(update={"parts": updated_parts})
+
+    crops = [p.reference_crop for p in visible_parts]
+    embeddings = embedder.embed(crops)  # (N, 1536) float32
+
+    clustering = AgglomerativeClustering(
+        n_clusters=None,
+        metric="cosine",
+        linkage="average",
+        distance_threshold=config.inventory.cad_cluster_distance,
+    ).fit(embeddings)
+
+    labels: list[int] = clustering.labels_.tolist()
+
+    stencil_to_label: dict[int, int] = {
+        p.stencil_value: label for p, label in zip(visible_parts, labels, strict=False)
+    }
+
+    updated_parts = []
+    for p in inventory.parts:
+        if p.visibility == "visible":
+            updated_parts.append(
+                p.model_copy(update={"part_type_id": stencil_to_label[p.stencil_value]})
+            )
+        else:
+            updated_parts.append(p)
+
+    logger.info(
+        "case_id=%s: assigned part_type_id to %d visible parts (%d clusters)",
+        inventory.case_id,
+        len(visible_parts),
+        len(set(labels)),
+    )
+
+    return inventory.model_copy(update={"parts": updated_parts})

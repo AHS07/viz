@@ -42,6 +42,7 @@ fusion:
   missing_threshold: 0.40
   max_signal_gap: 0.50
   min_alignment_conf: 0.50
+  cad_sigmoid_scale: 4.0
 
 detect:
   prompts:

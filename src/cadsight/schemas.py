@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class JsonPart(BaseModel):
@@ -65,6 +65,21 @@ class CadInventory(BaseModel):
     silhouette: np.ndarray  # shape (H, W), bool
 
 
+class ProjectedPart(BaseModel):
+    """A CAD part projected into real-image space via the homography.
+
+    All coordinates are in real-image pixel space.
+    """
+
+    model_config = {"arbitrary_types_allowed": True}
+
+    stencil_value: int
+    real_centroid: tuple[float, float]  # (cx, cy) in real pixels
+    real_bbox: tuple[int, int, int, int]  # (x, y, w, h) in real pixels
+    search_window_bbox: tuple[int, int, int, int]  # (x, y, w, h) clamped to image
+    real_mask: np.ndarray  # bool (H, W), warped from CAD mask
+
+
 class Signals(BaseModel):
     sibling: float | None = None
     cad: float | None = None
@@ -81,6 +96,7 @@ class PartResult(BaseModel):
     signals: Signals
     real_polygon: list[tuple[float, float]] | None
     reason: str
+    best_candidate_mask: np.ndarray | None = Field(default=None, exclude=True)
 
 
 class UnexpectedObject(BaseModel):

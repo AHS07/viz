@@ -55,6 +55,7 @@ class FusionConfig(BaseModel):
     missing_threshold: float
     max_signal_gap: float
     min_alignment_conf: float
+    cad_sigmoid_scale: float
 
 
 class DetectConfig(BaseModel):
