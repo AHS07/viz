@@ -54,7 +54,7 @@ def test_weighted_average_two_signals():
 def test_threshold_boundaries():
     """Scores at threshold boundaries map to correct statuses."""
     config = _make_config()
-    # present_threshold = 0.60, missing_threshold = 0.40
+    # present_threshold = 0.65, missing_threshold = 0.55
 
     # score = 0.65 -> present
     # Use single signal (shape) so score == value
@@ -67,8 +67,8 @@ def test_threshold_boundaries():
     st, sc, _ = fuse(s_missing, alignment_confidence=0.90, config=config)
     assert st == "missing", f"Expected missing, got {st}"
 
-    # score = 0.50 -> uncertain (between thresholds)
-    s_uncertain = Signals(shape=0.50)
+    # score = 0.60 -> uncertain (between thresholds)
+    s_uncertain = Signals(shape=0.60)
     st, sc, _ = fuse(s_uncertain, alignment_confidence=0.90, config=config)
     assert st == "uncertain", f"Expected uncertain, got {st}"
 

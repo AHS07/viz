@@ -50,7 +50,7 @@ class CadPart(BaseModel):
     support_stencil: int | None  # stencil value of the part this sits on
     role: Literal["large", "small"]
     part_type_id: int | None  # None in Phase 1, populated in Phase 4
-    reference_crop: np.ndarray  # shape (H, W, 3), uint8
+    reference_crop: np.ndarray | None = Field(default=None)  # shape (H, W, 3), uint8
 
 
 class CadInventory(BaseModel):
@@ -77,7 +77,7 @@ class ProjectedPart(BaseModel):
     real_centroid: tuple[float, float]  # (cx, cy) in real pixels
     real_bbox: tuple[int, int, int, int]  # (x, y, w, h) in real pixels
     search_window_bbox: tuple[int, int, int, int]  # (x, y, w, h) clamped to image
-    real_mask: np.ndarray  # bool (H, W), warped from CAD mask
+    real_mask: np.ndarray | None = Field(default=None)  # bool (H, W), warped from CAD mask
 
 
 class Signals(BaseModel):

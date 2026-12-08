@@ -61,13 +61,44 @@ def fuse(
     else:
         status = "uncertain"
 
-    # Disagreement gate: sort by weight descending; check top-2 value gap
-    if len(available) >= 2:
+    # Disagreement gate: sort by weight descending; check top-2 value gap.
+    # Only fires when base status is 'present' or 'uncertain' — not when the
+    # weighted score already indicates missing (low score + conflicting signals
+    # should stay missing, not be promoted to uncertain).
+    if status != "missing" and len(available) >= 2:
         sorted_by_weight = sorted(available, key=lambda x: x[1], reverse=True)
         top_value = sorted_by_weight[0][2]
         second_value = sorted_by_weight[1][2]
         if abs(top_value - second_value) > config.fusion.max_signal_gap:
             status = "uncertain"
+
+    # Physical absence gate: if shape AND cad both strongly indicate absence
+    # (very poor geometric fit + poor embedding match), override sibling signal.
+    # Handles the nested-part trap where a sibling visually overlaps the
+    # projected centroid (e.g., washer present at a missing bolt's location).
+    if (
+        status in ("present", "uncertain")
+        and signals.shape is not None
+        and signals.shape < config.fusion.low_shape_gate
+        and signals.cad is not None
+        and signals.cad < config.fusion.low_cad_gate
+    ):
+        status = "missing"
+
+    # CAD-shape conflict gate: SAM2 found a large region but DINOv2 says it
+    # doesn't look like the CAD part → likely a surface feature, not the part.
+    # Only fires when sibling signal is absent or indicates absence (≤ 0.20),
+    # so a strong sibling agreement (e.g. 0.85) prevents a false trigger.
+    sibling_val = signals.sibling if signals.sibling is not None else 0.0
+    if (
+        status in ("present", "uncertain")
+        and sibling_val <= 0.20
+        and signals.shape is not None
+        and signals.shape > 0.6
+        and signals.cad is not None
+        and signals.cad < config.fusion.high_shape_low_cad_threshold
+    ):
+        status = "missing"
 
     # Alignment gate: low-confidence missing -> uncertain
     if status == "missing" and alignment_confidence < config.fusion.min_alignment_conf:

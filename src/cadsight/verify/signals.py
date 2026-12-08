@@ -187,6 +187,7 @@ def extract_signals(
     embedder: Dinov2Model,
     detector: Owlv2Model,
     config: Config,
+    precomputed_detections: list[dict] | None = None,
 ) -> tuple[Signals, np.ndarray | None]:
     """Extract shape, cad, and detect signals for one part.
 
@@ -203,6 +204,8 @@ def extract_signals(
         embedder: Loaded Dinov2Model instance.
         detector: Loaded Owlv2Model instance.
         config: Loaded Config.
+        precomputed_detections: Optional pre-run OWLv2 detections for the whole
+            image. When supplied, detector.detect() is not called again.
 
     Returns:
         Tuple of (Signals, best_candidate_mask). best_candidate_mask is None when
@@ -248,7 +251,10 @@ def extract_signals(
     s_cad = _sigmoid(raw_cad, config.fusion.cad_sigmoid_scale)
 
     # s_detect: OWLv2 detection score within search window
-    detections = detector.detect(real_image, config.detect.prompts, score_threshold=0.05)
+    if precomputed_detections is not None:
+        detections = precomputed_detections
+    else:
+        detections = detector.detect(real_image, config.detect.prompts, score_threshold=0.05)
     sw = projected.search_window_bbox  # (x, y, w, h)
     s_detect = 0.0
     for det in detections:

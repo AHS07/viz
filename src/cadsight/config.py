@@ -56,6 +56,9 @@ class FusionConfig(BaseModel):
     max_signal_gap: float
     min_alignment_conf: float
     cad_sigmoid_scale: float
+    low_shape_gate: float
+    low_cad_gate: float
+    high_shape_low_cad_threshold: float
 
 
 class DetectConfig(BaseModel):

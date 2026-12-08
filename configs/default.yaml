@@ -22,7 +22,7 @@ localiser:
   min_silhouette_score: 0.30
 
 align:
-  use_refinement: true
+  use_refinement: false
   min_inliers: 20
   min_corner_iou: 0.85
   min_alignment_conf: 0.50
@@ -38,11 +38,14 @@ fusion:
     shape: 0.25
     detect: 0.20
     cad: 0.15
-  present_threshold: 0.60
-  missing_threshold: 0.40
+  present_threshold: 0.65
+  missing_threshold: 0.55
   max_signal_gap: 0.50
   min_alignment_conf: 0.50
   cad_sigmoid_scale: 4.0
+  low_shape_gate: 0.12
+  low_cad_gate: 0.42
+  high_shape_low_cad_threshold: 0.30
 
 detect:
   prompts:
