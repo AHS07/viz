@@ -15,7 +15,7 @@ dependencies = [
     "torch>=2.2.0",
     "torchvision>=0.17.0",
     # Models via HuggingFace
-    "transformers>=4.40.0",
+    "transformers>=4.46.0,<5.0",  # 5.x requires PyTorch>=2.6; pinned to 4.x for PyTorch 2.5 compat
     "sam2",
     # Feature matching
     "lightglue",

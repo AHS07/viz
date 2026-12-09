@@ -126,12 +126,35 @@ def build_inventory(
 
     # --- Per-part processing -------------------------------------------------
     min_visible_px = max(1, int(render_h * render_w * config.inventory.min_visible_px_ratio))
+    # Filter out rasterisation edge-bleed / Z-fighting speckles smaller than 25% of
+    # the visibility threshold so scattered 1-pixel leaks do not inflate area or bbox.
+    min_cc_px = max(1, min_visible_px // 4)
+    cleaned_stencil_map = stencil_map.copy()
 
     cad_parts: list[CadPart] = []
 
     for part in parts:
         sv = part.stencil_value
-        mask_px = stencil_map == sv
+        raw_mask = stencil_map == sv
+        if raw_mask.any() and min_cc_px > 1:
+            raw_u8 = raw_mask.view(np.uint8)
+            rx, ry, rw, rh = cv2.boundingRect(raw_u8)
+            sub_raw = raw_u8[ry : ry + rh, rx : rx + rw]
+            n_cc, cc_labels, cc_stats, _ = cv2.connectedComponentsWithStats(sub_raw, connectivity=8)
+            valid_ids = [
+                cid for cid in range(1, n_cc) if int(cc_stats[cid, cv2.CC_STAT_AREA]) >= min_cc_px
+            ]
+            if len(valid_ids) == n_cc - 1:
+                mask_px = raw_mask
+            elif valid_ids:
+                mask_px = np.zeros_like(raw_mask, dtype=bool)
+                mask_px[ry : ry + rh, rx : rx + rw] = np.isin(cc_labels, valid_ids)
+                cleaned_stencil_map[raw_mask & ~mask_px] = 0
+            else:
+                mask_px = np.zeros_like(raw_mask, dtype=bool)
+                cleaned_stencil_map[raw_mask] = 0
+        else:
+            mask_px = raw_mask
         area_px = int(mask_px.sum())
 
         if area_px < min_visible_px:
@@ -184,7 +207,7 @@ def build_inventory(
 
         # Support stencil
         support_stencil = _find_support_stencil(
-            stencil_map,
+            cleaned_stencil_map,
             mask_px,
             sv,
             config.inventory.support_ring_px,
@@ -222,6 +245,7 @@ def build_inventory(
         silhouette_area_px=silhouette_area_px,
         parts=cad_parts,
         silhouette=silhouette,
+        stencil_map=cleaned_stencil_map,
     )
 
 

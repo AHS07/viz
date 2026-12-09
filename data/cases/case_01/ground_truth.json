@@ -2,28 +2,69 @@
   "case_id": "case_01",
   "photos": {
     "photo_01": {
-      "filename": "BG_00_TestImage.png",
-      "expected_overall": "pass",
-      "parts": {}
+      "filename": "BG_00.png",
+      "parts": {
+        "2": "present",
+        "6": "present",
+        "7": "present",
+        "8": "present",
+        "9": "present",
+        "10": "present",
+        "22": "present",
+        "23": "present",
+        "24": "present",
+        "25": "present",
+        "26": "present"
+      }
     },
     "photo_02": {
-      "filename": "BG_00_TestImage2.png",
+      "filename": "BG_00_TestImage.png",
       "expected_overall": "fail",
       "parts": {
+        "2": "present",
+        "6": "present",
+        "7": "present",
+        "8": "present",
+        "9": "present",
+        "10": "missing",
+        "22": "present",
+        "23": "present",
         "24": "missing",
-        "10": "missing"
+        "25": "present",
+        "26": "present"
       }
     },
     "photo_03": {
-      "filename": "BG_00_TestImage3.png",
-      "expected_overall": "pass",
-      "parts": {}
+      "filename": "BG_00_TestImage2.png",
+      "parts": {
+        "2": "present",
+        "6": "present",
+        "7": "present",
+        "8": "present",
+        "9": "present",
+        "10": "present",
+        "22": "present",
+        "23": "present",
+        "24": "present",
+        "25": "present",
+        "26": "present"
+      }
     },
     "photo_04": {
-      "filename": "FG_00.png",
+      "filename": "BG_00_TestImage3.png",
       "expected_overall": "fail",
       "parts": {
-        "25": "missing"
+        "2": "present",
+        "6": "present",
+        "7": "present",
+        "8": "present",
+        "9": "present",
+        "10": "present",
+        "22": "present",
+        "23": "present",
+        "24": "present",
+        "25": "missing",
+        "26": "present"
       }
     }
   }

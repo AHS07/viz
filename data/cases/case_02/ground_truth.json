@@ -2,11 +2,17 @@
   "case_id": "case_02",
   "photos": {
     "photo_01": {
-      "filename": "FG_00.png",
+      "filename": "BG_00.png",
       "expected_overall": "fail",
       "parts": {
+        "2": "present",
+        "15": "present",
+        "19": "present",
+        "28": "present",
+        "29": "present",
         "30": "missing",
-        "31": "missing"
+        "31": "missing",
+        "32": "present"
       }
     }
   }

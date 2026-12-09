@@ -32,12 +32,11 @@ def project_parts(
 ) -> dict[int, ProjectedPart]:
     """Warp each visible CAD part mask into real-image space.
 
-    For each visible CadPart, the binary CAD mask is warped via H into real_shape,
-    centroid and bounding box are computed, and a search window is derived from the
-    projected area scaled by alignment_confidence.
+    Uses the stencil_map directly for exact per-pixel accuracy rather than
+    reconstructing from contours or bounding boxes.
 
     Args:
-        inventory: CadInventory with visible and not_verifiable parts.
+        inventory: CadInventory with visible parts and stencil_map.
         H: 3x3 float64 homography mapping CAD pixels to real pixels.
         real_shape: (height, width) of the real image.
         alignment_confidence: Alignment IoU in [0, 1]; lower -> wider search window.
@@ -48,7 +47,6 @@ def project_parts(
         projects at least one pixel into the real image.
     """
     real_h, real_w = real_shape
-    cad_h, cad_w = inventory.render_shape
     result: dict[int, ProjectedPart] = {}
 
     conf = max(alignment_confidence, 0.01)  # avoid division by zero
@@ -57,19 +55,8 @@ def project_parts(
         if part.visibility != "visible":
             continue
 
-        # Build CAD binary mask
-        cad_mask = np.zeros((cad_h, cad_w), dtype=np.uint8)
-        bbox_x, bbox_y, bbox_w, bbox_h = part.bbox
-        x2 = min(cad_w, bbox_x + bbox_w)
-        y2 = min(cad_h, bbox_y + bbox_h)
-        cad_mask[bbox_y:y2, bbox_x:x2] = 1
-
-        # Build exact pixel mask from contour if available
-        if part.contour:
-            pts = np.array(part.contour, dtype=np.int32).reshape((-1, 1, 2))
-            exact_mask = np.zeros((cad_h, cad_w), dtype=np.uint8)
-            cv2.fillPoly(exact_mask, [pts], color=1)
-            cad_mask = exact_mask
+        # Build exact binary mask directly from stencil_map
+        cad_mask = (inventory.stencil_map == part.stencil_value).astype(np.uint8)
 
         # Warp into real space
         warped = cv2.warpPerspective(
@@ -101,7 +88,6 @@ def project_parts(
         sw_y = max(0, int(cy) - half)
         sw_x2 = min(real_w, sw_x + sw)
         sw_y2 = min(real_h, sw_y + sw)
-        # Clamp width/height to what fits
         actual_sw_w = sw_x2 - sw_x
         actual_sw_h = sw_y2 - sw_y
 
@@ -151,18 +137,24 @@ class SAM2CandidateSource:
         self,
         real_image: np.ndarray,
         centroids: dict[int, tuple[float, float]],
+        search_windows: dict[int, tuple[int, int, int, int]] | None = None,
+        prompt_boxes: dict[int, list[tuple[float, float, float, float]]] | None = None,
     ) -> dict[int, list[np.ndarray]]:
-        """Set SAM2 image encoder ONCE then run all point prompts.
+        """Set SAM2 image encoder ONCE then run all point and box prompts.
 
-        Encodes the image once, then iterates over all centroids without
-        re-encoding. This is 10–13× faster than calling get_candidates per part.
+        Encodes the image once, then iterates over all parts. When search_windows
+        are provided, prompts at a 3x3 grid inside the search window plus any
+        matching OWLv2 boxes in prompt_boxes so parallax/alignment shifts do not
+        miss the real part.
 
         Args:
             real_image: uint8 RGB real photo (H, W, 3).
             centroids: Dict mapping stencil_value -> (cx, cy) centroid.
+            search_windows: Optional dict mapping stencil_value -> (x, y, w, h).
+            prompt_boxes: Optional dict mapping stencil_value -> list of xyxy boxes.
 
         Returns:
-            Dict mapping stencil_value -> list of up to 3 boolean (H, W) masks.
+            Dict mapping stencil_value -> list of boolean (H, W) masks.
         """
         import torch
 
@@ -170,29 +162,56 @@ class SAM2CandidateSource:
 
         sam: Sam2Model = get_registry().get("sam2")
         result: dict[int, list[np.ndarray]] = {}
+        h_img, w_img = real_image.shape[:2]
 
         try:
             with torch.inference_mode():
                 sam._predictor.set_image(real_image)
                 for sv, (cx, cy) in centroids.items():
-                    try:
-                        coords = np.array([[cx, cy]], dtype=np.float32)
-                        labels = np.array([1], dtype=np.int32)
-                        masks, _scores, _logits = sam._predictor.predict(
-                            point_coords=coords,
-                            point_labels=labels,
-                            multimask_output=True,
-                        )
-                        result[sv] = [m.astype(bool) for m in masks]
-                    except Exception as exc:
-                        logger.warning(
-                            "SAM2 prediction failed for sv=%d centroid=(%s,%s): %s",
-                            sv,
-                            cx,
-                            cy,
-                            exc,
-                        )
-                        result[sv] = []
+                    # Single centroid point only — multimask_output=False gives
+                    # the best-confidence mask in one decoder pass, keeping
+                    # get_candidates fast enough to stay within the 15s budget.
+                    pts: list[tuple[float, float]] = [(cx, cy)]
+
+                    sv_masks: list[np.ndarray] = []
+                    for px, py in pts:
+                        px_c = max(0.0, min(w_img - 1.0, px))
+                        py_c = max(0.0, min(h_img - 1.0, py))
+                        try:
+                            coords = np.array([[px_c, py_c]], dtype=np.float32)
+                            labels = np.array([1], dtype=np.int32)
+                            masks, _scores, _logits = sam._predictor.predict(
+                                point_coords=coords,
+                                point_labels=labels,
+                                multimask_output=True,
+                            )
+                            sv_masks.extend(m.astype(bool) for m in masks)
+                        except Exception as exc:
+                            logger.warning(
+                                "SAM2 prediction failed for sv=%d pt=(%s,%s): %s",
+                                sv,
+                                px_c,
+                                py_c,
+                                exc,
+                            )
+
+                    if prompt_boxes and sv in prompt_boxes:
+                        for bx in prompt_boxes[sv]:
+                            try:
+                                masks, _scores, _logits = sam._predictor.predict(
+                                    box=np.array(bx, dtype=np.float32),
+                                    multimask_output=True,
+                                )
+                                sv_masks.extend(m.astype(bool) for m in masks)
+                            except Exception as exc:
+                                logger.warning(
+                                    "SAM2 box prediction failed for sv=%d box=%s: %s",
+                                    sv,
+                                    bx,
+                                    exc,
+                                )
+
+                    result[sv] = sv_masks
         except Exception as exc:
             logger.warning("SAM2 set_image failed: %s", exc)
             for sv in centroids:

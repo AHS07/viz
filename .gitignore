@@ -1,0 +1,60 @@
+# Session log - never commit
+memory.md
+
+# Generated outputs
+outputs/
+
+# Model weights and caches
+weights/
+.cache/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+dist/
+build/
+*.whl
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment files
+.env
+.env.*
+
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Temporary extraction folders
+data/cases/*/_extracted/
+
+# Dataset - raw sample data, not committed
+AI_sample_CAD-20261208T053206Z-1-001/
+
+# Agent working directories - local workflow artifacts
+.agents/
+.kiro/
+
+# Streamlit app - UI scope dropped
+app/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/settings.json
+.idea/
+
+# About folder - design docs, not part of the package
+about/

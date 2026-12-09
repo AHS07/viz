@@ -19,12 +19,29 @@ app = typer.Typer(help="CADSight: CAD-to-real part verification CLI.")
 console = Console()
 
 
+def _parse_manual_box(raw: str | None) -> tuple[float, float, float, float] | None:
+    """Parse 'x1,y1,x2,y2' string into a 4-tuple of floats."""
+    if raw is None:
+        return None
+    parts = [s.strip() for s in raw.split(",")]
+    if len(parts) != 4:
+        raise typer.BadParameter("manual-box must have 4 comma-separated numbers: x1,y1,x2,y2")
+    try:
+        vals = tuple(float(p) for p in parts)
+    except ValueError as exc:
+        raise typer.BadParameter("manual-box coordinates must be numeric") from exc
+    return (vals[0], vals[1], vals[2], vals[3])
+
+
 @app.command()
 def run(  # noqa: B008
     case_dir: Path = typer.Argument(..., help="Root directory of the case."),  # noqa: B008
-    photo: str | None = typer.Option(None, help="Specific photo filename to process."),  # noqa: B008
+    photo: str | None = typer.Option(None, help="Specific photo filename or path to process."),  # noqa: B008
     device: str = typer.Option("auto", help="Device: 'auto', 'cuda', or 'cpu'."),  # noqa: B008
     out: Path | None = typer.Option(None, help="Output base directory."),  # noqa: B008
+    manual_box: str | None = typer.Option(  # noqa: B008
+        None, "--manual-box", help="Optional assembly box x1,y1,x2,y2 in real image pixels."
+    ),
     debug: bool = typer.Option(False, help="Show full traceback on error."),  # noqa: B008
 ) -> None:
     """Run the CADSight pipeline on a case directory."""
@@ -32,13 +49,12 @@ def run(  # noqa: B008
     from cadsight.pipeline import run_case
     from cadsight.schemas import RunReport
 
+    parsed_box = _parse_manual_box(manual_box)
+
     photo_path: Path | None = None
     if photo is not None:
-        # Support bare filename or full path
         p = Path(photo)
-        if not p.is_absolute():
-            p = case_dir / "real" / photo
-        photo_path = p
+        photo_path = p if p.is_absolute() or p.exists() else case_dir / "real" / photo
 
     try:
         result = run_case(
@@ -46,6 +62,7 @@ def run(  # noqa: B008
             photo_path=photo_path,
             device=device,
             out_dir=out,
+            manual_box=parsed_box,
         )
     except CadSightError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
@@ -82,7 +99,7 @@ def run(  # noqa: B008
                 pr.part.name,
                 f"[{style}]{pr.status}[/{style}]",
                 score_str,
-                pr.reason[:80] + ("…" if len(pr.reason) > 80 else ""),
+                pr.reason[:80] + ("..." if len(pr.reason) > 80 else ""),
             )
 
         console.print(table)

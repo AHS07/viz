@@ -92,6 +92,7 @@ def synthetic_data():
         silhouette_area_px=H * W,
         parts=[part_present, part_missing],
         silhouette=np.ones((H, W), dtype=bool),
+        stencil_map=np.zeros((H, W), dtype=np.int32),
     )
 
     # Present: has a real polygon matching its contour

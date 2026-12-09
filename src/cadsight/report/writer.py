@@ -14,6 +14,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from cadsight.cad.naming import normalise as normalise_name
 from cadsight.schemas import RunReport
 
 
@@ -60,9 +61,19 @@ def write_report(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Populate display-only normalised type labels for reporting (never used algorithmically).
+    display_parts = []
+    for pr in report.parts:
+        disp_type, inst_idx = normalise_name(pr.part.name)
+        display_part = pr.part.model_copy(
+            update={"display_type": disp_type, "instance_index": inst_idx}
+        )
+        display_parts.append(pr.model_copy(update={"part": display_part}))
+    report = report.model_copy(update={"parts": display_parts})
+
     # --- report.json ---------------------------------------------------------
     # Use fallback to handle np.ndarray fields in CadPart (reference_crop)
-    # and ProjectedPart (real_mask) — they are excluded from the JSON output.
+    # and ProjectedPart (real_mask): they are excluded from the JSON output.
     (out_dir / "report.json").write_text(
         report.model_dump_json(indent=2, fallback=_ndarray_fallback), encoding="utf-8"
     )

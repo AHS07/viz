@@ -102,6 +102,44 @@ def cad_overlay(
     return out
 
 
+def _draw_dashed_contour(
+    img: np.ndarray,
+    contour: np.ndarray,
+    color: tuple[int, int, int],
+    thickness: int = 2,
+    dash_px: int = 12,
+    gap_px: int = 8,
+) -> None:
+    """Draw a closed contour with dashed segments."""
+    pts = contour.reshape(-1, 2)
+    n = len(pts)
+    if n < 2:
+        return
+    draw = True
+    acc = 0.0
+    for i in range(n):
+        p1 = pts[i].astype(np.float64)
+        p2 = pts[(i + 1) % n].astype(np.float64)
+        seg_vec = p2 - p1
+        seg_len = float(np.linalg.norm(seg_vec))
+        if seg_len < 1e-6:
+            continue
+        dir_vec = seg_vec / seg_len
+        pos = 0.0
+        while pos < seg_len:
+            limit = dash_px if draw else gap_px
+            step = min(limit - acc, seg_len - pos)
+            if draw:
+                q1 = tuple(np.round(p1 + dir_vec * pos).astype(int))
+                q2 = tuple(np.round(p1 + dir_vec * (pos + step)).astype(int))
+                cv2.line(img, q1, q2, color, thickness, cv2.LINE_AA)
+            pos += step
+            acc += step
+            if acc >= limit - 1e-6:
+                acc = 0.0
+                draw = not draw
+
+
 def real_overlay(
     real_image: np.ndarray,
     results: list[PartResult],
@@ -143,11 +181,15 @@ def real_overlay(
         elif sv in projected:
             proj = projected[sv]
             # Compute contour from projected mask
-            mask_u8 = proj.real_mask.astype(np.uint8) * 255
-            contours, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            if contours:
-                largest = max(contours, key=cv2.contourArea)
-                cv2.drawContours(out, [largest], contourIdx=-1, color=color, thickness=2)
+            if proj.real_mask is not None:
+                mask_u8 = proj.real_mask.astype(np.uint8) * 255
+                contours, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                if contours:
+                    largest = max(contours, key=cv2.contourArea)
+                    if result.status == "missing":
+                        _draw_dashed_contour(out, largest, color, thickness=2)
+                    else:
+                        cv2.drawContours(out, [largest], contourIdx=-1, color=color, thickness=2)
             cx = int(proj.real_centroid[0])
             cy = int(proj.real_centroid[1])
         else:

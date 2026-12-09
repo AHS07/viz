@@ -62,14 +62,24 @@ def fuse(
         status = "uncertain"
 
     # Disagreement gate: sort by weight descending; check top-2 value gap.
-    # Only fires when base status is 'present' or 'uncertain' — not when the
-    # weighted score already indicates missing (low score + conflicting signals
-    # should stay missing, not be promoted to uncertain).
+    # Only fires when the signals genuinely contradict — one above present_threshold
+    # AND one below missing_threshold. A large gap where both signals point in the
+    # same direction (e.g. shape=0.90, detect=0.15 both pointing "maybe missing")
+    # should not force Uncertain because there is no actual contradiction.
+    # Also never fires when the base status is already 'missing' — conflicting
+    # signals on a low-score part should stay missing, not be promoted to uncertain.
     if status != "missing" and len(available) >= 2:
         sorted_by_weight = sorted(available, key=lambda x: x[1], reverse=True)
         top_value = sorted_by_weight[0][2]
         second_value = sorted_by_weight[1][2]
-        if abs(top_value - second_value) > config.fusion.max_signal_gap:
+        genuine_contradiction = (
+            top_value > config.fusion.present_threshold
+            and second_value < config.fusion.missing_threshold
+        ) or (
+            top_value < config.fusion.missing_threshold
+            and second_value > config.fusion.present_threshold
+        )
+        if genuine_contradiction:
             status = "uncertain"
 
     # Physical absence gate: if shape AND cad both strongly indicate absence
@@ -86,9 +96,9 @@ def fuse(
         status = "missing"
 
     # CAD-shape conflict gate: SAM2 found a large region but DINOv2 says it
-    # doesn't look like the CAD part → likely a surface feature, not the part.
-    # Only fires when sibling signal is absent or indicates absence (≤ 0.20),
-    # so a strong sibling agreement (e.g. 0.85) prevents a false trigger.
+    # doesn't look like the CAD part: likely a surface feature, not the part.
+    # Only fires when sibling signal is absent or indicates absence (<= 0.20),
+    # so a strong sibling agreement prevents a false trigger.
     sibling_val = signals.sibling if signals.sibling is not None else 0.0
     if (
         status in ("present", "uncertain")

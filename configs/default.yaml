@@ -38,8 +38,8 @@ fusion:
     shape: 0.25
     detect: 0.20
     cad: 0.15
-  present_threshold: 0.65
-  missing_threshold: 0.55
+  present_threshold: 0.58
+  missing_threshold: 0.45
   max_signal_gap: 0.50
   min_alignment_conf: 0.50
   cad_sigmoid_scale: 4.0

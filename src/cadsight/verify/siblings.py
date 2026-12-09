@@ -130,9 +130,12 @@ def compute_sibling_signal(
         ).fit(roi_matrix)
         labels = clustering.labels_
 
-        # Check silhouette score with cosine metric
+        # Check silhouette score and centroid separation with cosine metric
         sil = float(silhouette_score(roi_matrix, labels, metric="cosine"))
-        if sil < 0.1:
+        c0 = roi_matrix[labels == 0].mean(axis=0)
+        c1 = roi_matrix[labels == 1].mean(axis=0)
+        cdist = 1.0 - _cosine_sim(c0, c1)
+        if sil < 0.1 or cdist < 0.45:
             return _single_group_fallback(
                 cluster_parts, roi_matrix, cad_embeddings, background_embeddings
             )
@@ -182,6 +185,12 @@ def compute_sibling_signal(
 
         cluster_scores[lbl] = sim_cad - sim_bg + 0.3 * mean_det
 
+    sorted_scores = sorted(cluster_scores.values(), reverse=True)
+    if len(sorted_scores) >= 2 and (sorted_scores[0] - sorted_scores[1]) < 0.05:
+        return _single_group_fallback(
+            cluster_parts, roi_matrix, cad_embeddings, background_embeddings
+        )
+
     present_label = max(cluster_scores, key=lambda k: cluster_scores[k])
 
     return 0.85 if target_label == present_label else 0.15
@@ -193,21 +202,23 @@ def _single_group_fallback(
     cad_embeddings: dict[int, np.ndarray],
     background_embeddings: dict[int, np.ndarray],
 ) -> float:
-    """Fallback when clustering is not meaningful: use mean CAD similarity.
+    """Fallback when clustering is not meaningful: use CAD-vs-background margin.
 
     Args:
         cluster_parts: All parts including the target.
         roi_matrix: (N, dim) float32 ROI embedding matrix.
         cad_embeddings: Dict of CAD reference embeddings.
-        background_embeddings: Dict of background embeddings (unused here).
+        background_embeddings: Dict of background embeddings.
 
     Returns:
-        A float in [0, 1] derived from mean cosine similarity to CAD refs.
+        A float in [0, 1] reflecting whether the unified group matches CAD more
+        than background.
     """
     dim = roi_matrix.shape[1] if roi_matrix.ndim == 2 else 1536
-    sims: list[float] = []
+    margins: list[float] = []
     for i, p in enumerate(cluster_parts):
         cad_ref = cad_embeddings.get(p.stencil_value, np.zeros(dim, dtype=np.float32))
-        sims.append(_cosine_sim(roi_matrix[i], cad_ref))
-    mean_sim = float(np.mean(sims)) if sims else 0.0
-    return _sigmoid(mean_sim * 4.0 - 2.0)
+        bg_ref = background_embeddings.get(p.stencil_value, np.zeros(dim, dtype=np.float32))
+        margins.append(_cosine_sim(roi_matrix[i], cad_ref) - _cosine_sim(roi_matrix[i], bg_ref))
+    mean_margin = float(np.mean(margins)) if margins else 0.0
+    return _sigmoid(mean_margin * 5.0 + 1.5)

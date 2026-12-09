@@ -63,6 +63,7 @@ class CadInventory(BaseModel):
     silhouette_area_px: int
     parts: list[CadPart]
     silhouette: np.ndarray  # shape (H, W), bool
+    stencil_map: np.ndarray  # shape (H, W), int — stencil_value per pixel, 0=background
 
 
 class ProjectedPart(BaseModel):

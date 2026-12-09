@@ -1,8 +1,19 @@
-"""cadsight.models package (stub).
+"""cadsight.models package.
 
-Implemented in Phase 2.
+Exports the model registry accessor and all model wrapper classes.
 """
 
+from cadsight.models.dinov2_model import Dinov2Model
+from cadsight.models.matcher_model import MatcherModel
+from cadsight.models.owlv2_model import Owlv2Model
+from cadsight.models.registry import ModelRegistry, get_registry
+from cadsight.models.sam2_model import Sam2Model
 
-def get_model_registry(*args, **kwargs):
-    raise NotImplementedError("Model registry not implemented until Phase 2")
+__all__ = [
+    "get_registry",
+    "ModelRegistry",
+    "Sam2Model",
+    "Dinov2Model",
+    "Owlv2Model",
+    "MatcherModel",
+]

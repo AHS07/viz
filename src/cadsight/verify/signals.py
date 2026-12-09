@@ -100,40 +100,206 @@ def _box_iou(
 def _compute_shape_signal(
     candidate_masks: list[np.ndarray],
     projected: ProjectedPart,
+    effective_mask: np.ndarray | None = None,
 ) -> tuple[float, np.ndarray | None]:
     """Compute shape signal as best-candidate (IoU + area ratio) combo.
 
-    For large parts: s_shape = best pixel IoU over all candidates vs projected mask.
-    For small parts: s_shape = 0.6 * best_iou + 0.4 * area_ratio.
+    Uses bounding-box slicing (fast C++ cv2.boundingRect) and evaluates both
+    direct pixel IoU and centroid-aligned shifted IoU within search_window_bbox
+    so small parallax/alignment offsets inside the search window do not crush
+    shape agreement.
 
     Args:
         candidate_masks: List of boolean (H, W) candidate masks.
-        projected: ProjectedPart with real_mask and role info (via caller).
+        projected: ProjectedPart with real_mask and search_window_bbox.
+        effective_mask: Optional filled reference mask (e.g., union of a support
+            part and children sitting on top of it) scored alongside real_mask.
 
     Returns:
         Tuple of (s_shape, best_mask) where best_mask is the mask with the
         highest shape score, or None if no candidates.
     """
-    if not candidate_masks:
+    if not candidate_masks or projected.real_mask is None:
         return 0.0, None
 
-    proj_area = int(projected.real_mask.sum())
+    pm = projected.real_mask
+    proj_area = int(pm.sum())
+    if proj_area == 0:
+        return 0.0, None
+
+    px1, py1, pw, ph = cv2.boundingRect(pm.astype(np.uint8))
+    px2, py2 = px1 + pw, py1 + ph
+    p_patch = pm[py1:py2, px1:px2]
+
+    eff_pm = effective_mask if effective_mask is not None else None
+    if eff_pm is not None:
+        eff_area = int(eff_pm.sum())
+        ex1, ey1, ew, eh = cv2.boundingRect(eff_pm.astype(np.uint8))
+        ex2, ey2 = ex1 + ew, ey1 + eh
+        e_patch = eff_pm[ey1:ey2, ex1:ex2]
+    else:
+        eff_area = 0
+        ex1 = ey1 = ex2 = ey2 = 0
+        e_patch = p_patch
+
+    pcx, pcy = projected.real_centroid
+    sw_x, sw_y, sw_w, sw_h = projected.search_window_bbox
+    max_r = max(1.0, 0.5 * math.hypot(sw_w, sw_h))
+    h_img, w_img = pm.shape
+
+    def _score_against(
+        cand: np.ndarray,
+        cand_area: int,
+        cx1: int,
+        cy1: int,
+        cx2: int,
+        cy2: int,
+        ccx: float,
+        ccy: float,
+        ref: np.ndarray,
+        ref_area: int,
+        rx1: int,
+        ry1: int,
+        rx2: int,
+        ry2: int,
+        r_patch: np.ndarray,
+    ) -> float:
+        area_ratio = min(cand_area, ref_area) / max(cand_area, ref_area)
+        ix1, iy1 = max(rx1, cx1), max(ry1, cy1)
+        ix2, iy2 = min(rx2, cx2), min(ry2, cy2)
+        if ix2 > ix1 and iy2 > iy1:
+            inter = int(np.logical_and(ref[iy1:iy2, ix1:ix2], cand[iy1:iy2, ix1:ix2]).sum())
+            direct_iou = inter / (ref_area + cand_area - inter)
+        else:
+            direct_iou = 0.0
+
+        eff_iou = direct_iou
+        if area_ratio >= 0.15 and sw_x <= ccx <= sw_x + sw_w and sw_y <= ccy <= sw_y + sw_h:
+            dx = int(round(ccx - pcx))
+            dy = int(round(ccy - pcy))
+            dist = math.hypot(ccx - pcx, ccy - pcy)
+            nx1, ny1, nx2, ny2 = rx1 + dx, ry1 + dy, rx2 + dx, ry2 + dy
+            sx1, sy1 = max(0, nx1, cx1), max(0, ny1, cy1)
+            sx2, sy2 = min(w_img, nx2, cx2), min(h_img, ny2, cy2)
+            if sx2 > sx1 and sy2 > sy1:
+                sh_inter = int(
+                    np.logical_and(
+                        r_patch[sy1 - ny1 : sy2 - ny1, sx1 - nx1 : sx2 - nx1],
+                        cand[sy1:sy2, sx1:sx2],
+                    ).sum()
+                )
+                sh_iou = sh_inter / (ref_area + cand_area - sh_inter)
+                dist_factor = max(0.3, 1.0 - 0.5 * (dist / max_r))
+                eff_iou = max(direct_iou, sh_iou * dist_factor)
+
+        return 0.6 * eff_iou + 0.4 * area_ratio
+
     best_score = -1.0
     best_mask: np.ndarray | None = None
 
     for cand in candidate_masks:
-        iou = _mask_iou(cand, projected.real_mask)
-        cand_area = int(cand.sum())
-        if proj_area > 0 and cand_area > 0:
-            area_ratio = min(cand_area, proj_area) / max(cand_area, proj_area)
-        else:
-            area_ratio = 0.0
-        score = 0.6 * iou + 0.4 * area_ratio
+        u8 = cand.view(np.uint8) if cand.dtype == np.bool_ else cand.astype(np.uint8)
+        cx1, cy1, cw, ch = cv2.boundingRect(u8)
+        if cw == 0 or ch == 0:
+            continue
+        cx2, cy2 = cx1 + cw, cy1 + ch
+        cand_sub = cand[cy1:cy2, cx1:cx2]
+        cand_area = int(cand_sub.sum())
+        if cand_area == 0:
+            continue
+        ccx = cx1 + cw * 0.5
+        ccy = cy1 + ch * 0.5
+
+        score = _score_against(
+            cand,
+            cand_area,
+            cx1,
+            cy1,
+            cx2,
+            cy2,
+            ccx,
+            ccy,
+            pm,
+            proj_area,
+            px1,
+            py1,
+            px2,
+            py2,
+            p_patch,
+        )
+        if eff_pm is not None and eff_area > proj_area:
+            score_eff = _score_against(
+                cand,
+                cand_area,
+                cx1,
+                cy1,
+                cx2,
+                cy2,
+                ccx,
+                ccy,
+                eff_pm,
+                eff_area,
+                ex1,
+                ey1,
+                ex2,
+                ey2,
+                e_patch,
+            )
+            score = max(score, score_eff)
+
         if score > best_score:
             best_score = score
             best_mask = cand
 
-    return float(best_score), best_mask
+    return float(max(0.0, best_score)), best_mask
+
+
+def calibrate_detect_score(raw_score: float) -> float:
+    """Calibrate raw OWLv2 objectness score globally into [0, 1].
+
+    Raw OWLv2 logits on full-scene industrial images typically lie in 0.05..0.25
+    for small fasteners; scaling by 5.0 maps typical 0.12..0.20 detections into
+    0.60..1.00 while keeping absent/near-zero boxes low.
+    """
+    if raw_score <= 0.0:
+        return 0.0
+    return float(min(1.0, raw_score * 5.0))
+
+
+def extract_clean_bg_crop(
+    image: np.ndarray,
+    bg_mask: np.ndarray,
+    fallback_bbox: tuple[int, int, int, int],
+    target_size: int = 224,
+) -> np.ndarray:
+    """Extract an unobstructed rectangular background patch inside bg_mask.
+
+    Finds the largest inscribed square inside bg_mask via distance transform so
+    DINOv2 never sees an artificial masked hole or foreground part pixels.
+    """
+    if not bg_mask.any():
+        return np.full((target_size, target_size, 3), 127, dtype=np.uint8)
+    bx, by, bw, bh = cv2.boundingRect(bg_mask.astype(np.uint8))
+    if bw > 0 and bh > 0:
+        sub = bg_mask[by : by + bh, bx : bx + bw].astype(np.uint8)
+        dist_map = cv2.distanceTransform(sub, cv2.DIST_L2, 5)
+        max_r = float(dist_map.max())
+        if max_r >= 6.0:
+            my, mx = np.unravel_index(np.argmax(dist_map), dist_map.shape)
+            half = max(4, int(max_r * 0.7))
+            py1 = max(0, by + int(my) - half)
+            py2 = min(image.shape[0], by + int(my) + half + 1)
+            px1 = max(0, bx + int(mx) - half)
+            px2 = min(image.shape[1], bx + int(mx) + half + 1)
+            patch = image[py1:py2, px1:px2]
+            if patch.size > 0:
+                return cv2.resize(patch, (target_size, target_size), interpolation=cv2.INTER_LINEAR)
+    pts = image[bg_mask]
+    side = int(math.sqrt(len(pts)))
+    if side >= 8:
+        tile = pts[: side * side].reshape(side, side, 3)
+        return cv2.resize(tile, (target_size, target_size), interpolation=cv2.INTER_LINEAR)
+    return _crop_to_mask(image, bg_mask, fallback_bbox, target_size=target_size, mask_fill=True)
 
 
 def _crop_to_mask(
@@ -141,6 +307,7 @@ def _crop_to_mask(
     mask: np.ndarray,
     fallback_bbox: tuple[int, int, int, int],
     target_size: int = 224,
+    mask_fill: bool = False,
 ) -> np.ndarray:
     """Crop image to mask bounding box and resize to target_size x target_size.
 
@@ -149,16 +316,17 @@ def _crop_to_mask(
         mask: Boolean (H, W) mask.
         fallback_bbox: (x, y, w, h) used when mask has no pixels.
         target_size: Output square size.
+        mask_fill: If True, fill pixels outside mask with the mean RGB of
+            pixels inside mask (used for clean background sampling).
 
     Returns:
         uint8 RGB crop of shape (target_size, target_size, 3).
     """
-    if mask.any():
+    has_mask = bool(mask.any())
+    if has_mask:
         x, y, w, h = cv2.boundingRect(mask.astype(np.uint8))
-        if w < 1:
-            w = 1
-        if h < 1:
-            h = 1
+        w = max(w, 1)
+        h = max(h, 1)
     else:
         x, y, w, h = fallback_bbox
         w = max(w, 1)
@@ -170,12 +338,17 @@ def _crop_to_mask(
     x2 = min(w_img, x + w)
     y2 = min(h_img, y + h)
 
-    crop = image[y:y2, x:x2]
+    crop = image[y:y2, x:x2].copy()
     if crop.size == 0:
-        crop = np.full((target_size, target_size, 3), 127, dtype=np.uint8)
-    else:
-        crop = cv2.resize(crop, (target_size, target_size), interpolation=cv2.INTER_LINEAR)
-    return crop
+        return np.full((target_size, target_size, 3), 127, dtype=np.uint8)
+
+    if mask_fill and has_mask:
+        sub_mask = mask[y:y2, x:x2]
+        if sub_mask.any() and not sub_mask.all():
+            mean_rgb = crop[sub_mask].mean(axis=0).astype(np.uint8)
+            crop[~sub_mask] = mean_rgb
+
+    return cv2.resize(crop, (target_size, target_size), interpolation=cv2.INTER_LINEAR)
 
 
 def extract_signals(
@@ -264,6 +437,7 @@ def extract_signals(
         if iou > 0.1:
             s_detect = max(s_detect, float(det["score"]))
 
+    s_detect = calibrate_detect_score(s_detect)
     return Signals(cad=s_cad, shape=s_shape, detect=s_detect), best_mask
 
 
@@ -327,5 +501,5 @@ def _extract_background_embedding(
         bg_crop = np.full((224, 224, 3), 127, dtype=np.uint8)
         return embedder.embed([bg_crop])[0]
 
-    bg_crop = _crop_to_mask(real_image, bg_mask, fallback_bbox)
+    bg_crop = _crop_to_mask(real_image, bg_mask, fallback_bbox, mask_fill=True)
     return embedder.embed([bg_crop])[0]
